@@ -56,18 +56,43 @@ export default function ChatInterface() {
   
   // Validate session when component mounts
   useEffect(() => {
-    if (currentSessionId && !isValidating) {
-      validateSession().then(valid => {
-        if (!valid && currentSheetId) {
-          console.log('Session invalid, attempting to recreate...');
-          recreateSession();
-        } else if (valid && !hasSheetData && currentSheetId) {
-          console.log('Session valid but missing sheet data, attempting to recover...');
-          recoverSession();
+    let isMounted = true;
+    
+    // Only validate if we have a session ID and we haven't validated yet (isValidating is true initially)
+    // But we need to avoid the loop where validateSession updates isValidating -> triggers effect -> calls validateSession
+    
+    const checkSession = async () => {
+      if (currentSessionId && !isValidating) {
+        // If not validating but currentSessionId exists, we might need to re-validate?
+        // Actually, if !isValidating, we are done.
+        // But if isValid is false?
+        if (!isValid) {
+           // We need to re-validate
+           const valid = await validateSession();
+           if (!isMounted) return;
+           
+           if (!valid && currentSheetId) {
+             console.log('Session invalid, attempting to recreate...');
+             recreateSession(currentSheetId);
+           } else if (valid && !hasSheetData && currentSheetId) {
+             console.log('Session valid but missing sheet data, attempting to recover...');
+             recoverSession();
+           }
         }
-      });
+      }
+    };
+
+    // We don't want to run this effect when isValidating changes, only when session ID changes
+    // OR we structure it differently.
+    // Let's simplify: Only run on mount or session ID change.
+    
+    if (currentSessionId) {
+       checkSession();
     }
-  }, [currentSessionId, currentSheetId, isValidating, hasSheetData, validateSession, recreateSession, recoverSession]);
+    
+    return () => { isMounted = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentSessionId, currentSheetId]);
 
   const { data: messages = [], isLoading: isLoadingMessages, error: messagesError } = useQuery<Message[]>({
     queryKey: ["/api/messages", currentSessionId, isValid],
@@ -81,7 +106,7 @@ export default function ChatInterface() {
         if (!sessionValid) {
           // Session doesn't exist or is invalid, try to recreate it
           if (currentSheetId) {
-            const newSessionId = await recreateSession();
+            const newSessionId = await recreateSession(currentSheetId);
             
             if (newSessionId) {
               // Now try to get messages with new session
@@ -179,7 +204,7 @@ export default function ChatInterface() {
         
         if (!sessionValid) {
           // Session doesn't exist or is invalid, try to recreate it
-          const newSessionId = await recreateSession();
+          const newSessionId = await recreateSession(currentSheetId);
           if (!newSessionId) {
             throw new Error('Failed to create a valid session');
           }
@@ -238,31 +263,44 @@ export default function ChatInterface() {
 
   const { mutate: sendMessage, isPending: isSending } = useMutation({
     mutationFn: async (content: string) => {
+      console.log(`[CLIENT:sendMessage] ========== SENDING MESSAGE ==========`);
+      console.log(`[CLIENT:sendMessage] Content: ${content.substring(0, 100)}...`);
+      console.log(`[CLIENT:sendMessage] Current sheet ID: ${currentSheetId}`);
+      console.log(`[CLIENT:sendMessage] Current session ID: ${currentSessionId}`);
+
       if (!currentSheetId) {
+        console.error(`[CLIENT:sendMessage] ❌ No active sheet!`);
         throw new Error("No active sheet");
       }
 
       try {
         // Use session validator to check if session is valid and has sheet data
         let sessionId = currentSessionId;
+        console.log(`[CLIENT:sendMessage] Validating session...`);
         const sessionValid = sessionId ? await validateSession() : false;
-        
+        console.log(`[CLIENT:sendMessage] Session validation result: ${sessionValid}`);
+
         if (!sessionValid) {
           // Session doesn't exist or is invalid, try to recreate it
-          const newSessionId = await recreateSession();
+          console.log(`[CLIENT:sendMessage] Session invalid, attempting to recreate...`);
+          const newSessionId = await recreateSession(currentSheetId);
+          console.log(`[CLIENT:sendMessage] Recreation result: ${newSessionId || 'FAILED'}`);
           if (!newSessionId) {
             throw new Error('Failed to create a valid session');
           }
           sessionId = newSessionId;
         } else if (!hasSheetData) {
           // Session is valid but missing sheet data, try to recover it
-          console.log('Session valid but missing sheet data, attempting to recover before sending message...');
+          console.log('[CLIENT:sendMessage] Session valid but missing sheet data, attempting to recover before sending message...');
           const recovered = await recoverSession();
-          
+          console.log(`[CLIENT:sendMessage] Recovery result: ${recovered}`);
+
           if (!recovered) {
             throw new Error('Failed to load sheet data for session');
           }
         }
+
+        console.log(`[CLIENT:sendMessage] ✓ Session ready: ${sessionId}`);
 
         // Publish event for message being sent
         eventBus.publish(EventType.MESSAGE_SENT, {
@@ -272,6 +310,7 @@ export default function ChatInterface() {
         });
 
         // Now try to send message
+        console.log(`[CLIENT:sendMessage] Posting to /api/messages...`);
         const res = await apiRequest("POST", "/api/messages", {
           content,
           role: "user",
@@ -284,35 +323,58 @@ export default function ChatInterface() {
           }
         });
 
+        console.log(`[CLIENT:sendMessage] Response status: ${res.status}`);
+
         if (!res.ok) {
           const error = await res.json();
+          console.error(`[CLIENT:sendMessage] ❌ API returned error:`, error);
           throw new Error(error.error || "Failed to send message");
         }
 
-        return res.json();
+        const responseData = await res.json();
+        console.log(`[CLIENT:sendMessage] ✓ Response received:`, responseData);
+        console.log(`[CLIENT:sendMessage] Response has toolResults: ${!!responseData.toolResults}`);
+        if (responseData.toolResults) {
+          console.log(`[CLIENT:sendMessage] Tool results:`, responseData.toolResults);
+        }
+        console.log(`[CLIENT:sendMessage] ========== MESSAGE SENT SUCCESSFULLY ==========`);
+
+        return responseData;
       } catch (error) {
-        console.error("Failed to send message:", error);
-        
+        console.error("[CLIENT:sendMessage] ❌ Failed to send message:", error);
+        console.error("[CLIENT:sendMessage] Error details:", error instanceof Error ? error.stack : error);
+
         // Publish error event
         eventBus.publish(EventType.ERROR_OCCURRED, {
           message: error instanceof Error ? error.message : 'Unknown error sending message',
           source: 'ChatInterface.sendMessage'
         });
-        
-        // If we hit a session error, clear the session
-        if (error instanceof Error && error.message.includes('session')) {
+
+        // Only clear session for specific session-related errors
+        // Don't clear for all errors that happen to mention "session" in their message
+        if (error instanceof Error &&
+            (error.message.includes('Session not found') ||
+             error.message.includes('Invalid session') ||
+             error.message.includes('Session expired'))) {
+          console.log(`[CLIENT:sendMessage] Clearing session due to specific session error: ${error.message}`);
           clearSession();
         }
+
+        console.log(`[CLIENT:sendMessage] ========== MESSAGE SEND FAILED ==========`);
         throw error;
       }
     },
     onSuccess: (response) => {
+      console.log(`[CLIENT:sendMessage:onSuccess] Message send succeeded, switching to chat view`);
+      console.log(`[CLIENT:sendMessage:onSuccess] Response:`, response);
+
       // Only switch to chat view after successful message send
       setView('chat');
-      
+
       if (response.jobId) {
+        console.log(`[CLIENT:sendMessage:onSuccess] Setting active job ID: ${response.jobId}`);
         setActiveJobId(response.jobId);
-        
+
         // Publish job created event
         eventBus.publish(EventType.JOB_CREATED, {
           jobId: response.jobId,
@@ -320,8 +382,10 @@ export default function ChatInterface() {
           timestamp: new Date().toISOString()
         });
       }
-      
+
+      console.log(`[CLIENT:sendMessage:onSuccess] Invalidating messages query`);
       queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
+      console.log(`[CLIENT:sendMessage:onSuccess] Done`);
     },
     onError: (error) => {
       toast({

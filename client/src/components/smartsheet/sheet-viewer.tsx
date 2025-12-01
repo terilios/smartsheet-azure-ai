@@ -171,7 +171,7 @@ function EmptyState({ onConfigure }: { onConfigure: () => void }) {
 
 export default function SheetViewer({ data, isLoading, error, onRetry, showExtra = false, sessionId }: SheetViewerProps): JSX.Element {
   const { info } = useNotification();
-  
+
   // Always call hooks unconditionally: even if showExtra is false.
   const [extraData, setExtraData] = useState(null);
 
@@ -182,11 +182,16 @@ export default function SheetViewer({ data, isLoading, error, onRetry, showExtra
   const [columnWidths, setColumnWidths] = useState<Record<string, number>>(() => data ? Object.fromEntries(data.columns.map(col => [col.id, 200])) : {});
   const [wrapText, setWrapText] = useState(true);
 
+  // Use a ref to track if we've already shown the notification to prevent infinite loops
+  const noDataNotificationShownRef = React.useRef(false);
+  const errorPublishedRef = React.useRef<string | null>(null);
+
   useEffect(() => {
-    if (!isLoading && !error && !data) {
+    if (!isLoading && !error && !data && !noDataNotificationShownRef.current) {
       info("No Sheet Data", "No sheet data is currently available. Please check your sheet ID or configuration.");
+      noDataNotificationShownRef.current = true;
     }
-    if (error) {
+    if (error && errorPublishedRef.current !== error.message) {
       eventBus.publish(EventType.ERROR_OCCURRED, {
         message: error.message,
         code: error.code,
@@ -195,6 +200,11 @@ export default function SheetViewer({ data, isLoading, error, onRetry, showExtra
         source: "SheetViewer",
         timestamp: new Date().toISOString()
       });
+      errorPublishedRef.current = error.message;
+    }
+    // Reset notification flag when we get data
+    if (data) {
+      noDataNotificationShownRef.current = false;
     }
   }, [isLoading, error, data, info]);
 
@@ -246,7 +256,7 @@ export default function SheetViewer({ data, isLoading, error, onRetry, showExtra
   }
 
   if (!data) {
-    console.warn("SheetViewer: No data available");
+    // Notification is already shown via useEffect hook above, no need to log on every render
     return <EmptyState onConfigure={handleConfigure} />;
   }
 

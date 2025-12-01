@@ -144,9 +144,21 @@ export function SmartsheetProvider({ children }: { children: ReactNode }) {
 
   // Fetch sheet data when sheetId changes
   useEffect(() => {
+    let isMounted = true;
+    
     if (currentSheetId && currentSessionId) {
-      console.log("Refreshing sheet data for session:", currentSessionId, "sheet:", currentSheetId);
-      refreshSheetData();
+      // Use a small timeout to debounce rapid changes
+      const timeoutId = setTimeout(() => {
+        if (isMounted) {
+          console.log("Refreshing sheet data for session:", currentSessionId, "sheet:", currentSheetId);
+          refreshSheetData();
+        }
+      }, 100);
+      
+      return () => {
+        clearTimeout(timeoutId);
+        isMounted = false;
+      };
     } else {
       // Clear sheet data if no sheet ID or session ID
       console.log("Clearing sheet data - no sheet ID or session ID");
@@ -231,15 +243,27 @@ export function SmartsheetProvider({ children }: { children: ReactNode }) {
   };
 
   const clearSession = () => {
+    console.log(`[CONTEXT] ========== CLEARING SESSION ==========`);
+    console.log(`[CONTEXT] Current sheet ID: ${currentSheetId}`);
+    console.log(`[CONTEXT] Current session ID: ${currentSessionId}`);
+    console.log(`[CONTEXT] Has sheet data: ${!!sheetData}`);
+    console.warn(`[CONTEXT] ⚠️  clearSession() called - this will trigger the modal!`);
+    console.trace('[CONTEXT] Stack trace for clearSession call:');
+
     setCurrentSheetId(null);
     setCurrentSessionId(null);
     setSheetData(null);
     setError(null);
+
     try {
+      console.log(`[CONTEXT] Removing localStorage key: ${STORAGE_KEY}`);
       localStorage.removeItem(STORAGE_KEY);
+      console.log(`[CONTEXT] ✓ localStorage cleared`);
     } catch (error) {
-      console.error('Error clearing localStorage:', error);
+      console.error('[CONTEXT] ❌ Error clearing localStorage:', error);
     }
+
+    console.log(`[CONTEXT] ========== SESSION CLEARED ==========`);
   };
 
   // Cache management methods

@@ -14,6 +14,7 @@ export interface ChatMessage {
 export interface ChatCompletionOptions {
   messages: ChatMessage[];
   tools?: ChatCompletionTool[];
+  preferDirect?: boolean; // Force direct Azure OpenAI, bypassing LiteLLM
 }
 
 export interface ChatCompletionResponse {
@@ -60,23 +61,29 @@ export type CircuitBreakerResult<T> = {
  * Falls back to direct Azure OpenAI if LiteLLM fails
  */
 export async function getChatCompletion(options: ChatCompletionOptions): Promise<CircuitBreakerResult<ChatCompletionResponse>> {
-  const { messages, tools } = options;
+  const { messages, tools, preferDirect } = options;
 
-  // Try LiteLLM first if configured
+  // Always use direct Azure OpenAI for tool calling to avoid proxy issues
+  if (preferDirect || (tools && tools.length > 0)) {
+    console.log('[LLM Info] Using direct Azure OpenAI for tool calling (bypassing LiteLLM)');
+    return getDirectAzureOpenAICompletion(options);
+  }
+
+  // Try LiteLLM first if configured (for non-tool requests)
   if (process.env.LITELLM_API_BASE) {
     const liteLLMResult = await getLiteLLMCompletion(options);
-    
+
     // If successful, return the result
     if (liteLLMResult.success) {
       return liteLLMResult;
     }
-    
+
     // Otherwise, log the error and fall back to direct Azure OpenAI
     console.log(`[LLM Fallback] LiteLLM failed: ${liteLLMResult.error.message}. Falling back to direct Azure OpenAI.`);
   } else {
     console.log('[LLM Info] LITELLM_API_BASE not set, using direct Azure OpenAI');
   }
-  
+
   // Fall back to direct Azure OpenAI
   return getDirectAzureOpenAICompletion(options);
 }
@@ -108,7 +115,7 @@ async function getLiteLLMCompletion(options: ChatCompletionOptions): Promise<Cir
     // Construct the payload once to ensure consistency
     const payload: Record<string, any> = {
       messages,
-      max_tokens: 800,
+      max_tokens: 4000,  // Increased from 800 to allow detailed responses
       temperature: 0.7,
       model: config.model
     };
@@ -160,7 +167,24 @@ async function getLiteLLMCompletion(options: ChatCompletionOptions): Promise<Cir
 
     const completion = await response.json() as ChatCompletionResponse;
     console.log(`[LiteLLM Success] Received response with ${completion.choices.length} choices`);
-    
+
+    // Log details about the response
+    if (completion.choices && completion.choices.length > 0) {
+      const firstChoice = completion.choices[0];
+      console.log(`[AI_RESPONSE] Message role: ${firstChoice.message?.role}`);
+      console.log(`[AI_RESPONSE] Content length: ${firstChoice.message?.content?.length || 0}`);
+
+      if (firstChoice.message?.tool_calls && firstChoice.message.tool_calls.length > 0) {
+        console.log(`[AI_RESPONSE] ⚙️  Tool calls requested: ${firstChoice.message.tool_calls.length}`);
+        firstChoice.message.tool_calls.forEach((tc, idx) => {
+          console.log(`[AI_RESPONSE] Tool ${idx + 1}:`, tc.function.name);
+          console.log(`[AI_RESPONSE] Arguments:`, tc.function.arguments);
+        });
+      } else {
+        console.log(`[AI_RESPONSE] No tool calls in response`);
+      }
+    }
+
     return {
       success: true,
       result: completion
@@ -216,15 +240,22 @@ async function getDirectAzureOpenAICompletion(options: ChatCompletionOptions): P
     // Construct the payload once to ensure consistency
     const payload: Record<string, any> = {
       messages,
-      max_tokens: 800,
-      temperature: 0.7
+      max_completion_tokens: 4000,  // Increased from 800 to allow detailed responses
+      temperature: 0.7 // Optimal for GPT-4o function calling
     };
-    
+
     // Only include tools if provided
     if (tools && tools.length > 0) {
       payload.tools = tools;
+
+      // Warn if using reasoning model with tools (o1/gpt-5 don't support function calling)
+      const modelName = config.deployment || config.model || 'unknown';
+      if (modelName.includes('o1') || modelName.includes('gpt-5')) {
+        console.warn(`[WARNING] Model "${modelName}" does not support function calling. Tools will be ignored.`);
+      }
+      console.log(`[TOOL_CALLING] Using model: ${modelName} with ${tools.length} tools`);
     }
-    
+
     console.log(`[Azure OpenAI Request] ${new Date().toISOString()} - Deployment: ${config.deployment}`);
     console.log(`[Azure OpenAI Request] Payload: ${JSON.stringify(payload, null, 2)}`);
     
@@ -268,7 +299,24 @@ async function getDirectAzureOpenAICompletion(options: ChatCompletionOptions): P
 
     const completion = await response.json() as ChatCompletionResponse;
     console.log(`[Azure OpenAI Success] Received response with ${completion.choices.length} choices`);
-    
+
+    // Log details about the response
+    if (completion.choices && completion.choices.length > 0) {
+      const firstChoice = completion.choices[0];
+      console.log(`[AI_RESPONSE] Message role: ${firstChoice.message?.role}`);
+      console.log(`[AI_RESPONSE] Content length: ${firstChoice.message?.content?.length || 0}`);
+
+      if (firstChoice.message?.tool_calls && firstChoice.message.tool_calls.length > 0) {
+        console.log(`[AI_RESPONSE] ⚙️  Tool calls requested: ${firstChoice.message.tool_calls.length}`);
+        firstChoice.message.tool_calls.forEach((tc, idx) => {
+          console.log(`[AI_RESPONSE] Tool ${idx + 1}:`, tc.function.name);
+          console.log(`[AI_RESPONSE] Arguments:`, tc.function.arguments);
+        });
+      } else {
+        console.log(`[AI_RESPONSE] No tool calls in response`);
+      }
+    }
+
     return {
       success: true,
       result: completion
@@ -304,28 +352,41 @@ export async function loadSheetData(sheetId: string): Promise<string> {
     // Use the existing sheet data service
     const sheetInfo = await getSheetInfo({ sheetId });
     
-    // Format sheet data as context
-    const columnsInfo = sheetInfo.data.columns.map((column: { title: string, type: string }) => 
-      `- ${column.title} (${column.type})`
-    ).join('\n');
-    
-    const sampleData = sheetInfo.data.rows.slice(0, 5).map((row: any) => 
-      JSON.stringify(row)
-    ).join('\n');
-    
-    return `Sheet Name: ${sheetInfo.data.sheetName}
-Sheet ID: ${sheetId}
-Total Rows: ${sheetInfo.data.totalRows}
-Last Updated: ${new Date().toISOString()}
+    // Format sheet data as context with IDs included
+    // CRITICAL: Include column IDs so the AI can construct valid tool arguments
+    // Also include editability info to prevent attempts to modify system columns
+    const columnsInfo = sheetInfo.data.columns.map((column: {
+      id: string,
+      title: string,
+      type: string,
+      isEditable?: boolean,
+      systemColumn?: boolean
+    }) => {
+      const editableStr = column.isEditable === false ? ' [READ-ONLY]' : '';
+      const systemStr = column.systemColumn ? ' [SYSTEM]' : '';
+      return `- "${column.title}" (type: ${column.type}, id: ${column.id}${editableStr}${systemStr})`;
+    }).join('\n');
 
+    // Include row IDs in sample data (reduced from 5 to 3 rows to save tokens)
+    const sampleData = sheetInfo.data.rows.slice(0, 3).map((row: any) => {
+      const { id, ...data } = row;
+      return `Row ID ${id}: ${JSON.stringify(data)}`;
+    }).join('\n');
+    
+    // Use compact format to reduce tokens (~60% reduction)
+    return `Sheet: ${sheetInfo.data.sheetName} (ID: ${sheetId}, ${sheetInfo.data.totalRows} rows)
 Columns:
 ${columnsInfo}
-
-Sample Data:
+Sample Data (first 3 rows):
 ${sampleData}`;
   } catch (error) {
-    console.error('Error loading sheet data:', error);
-    return `Unable to load data for sheet ${sheetId}`;
+    console.error('[ERROR] Failed to load sheet data for sheet ID:', sheetId);
+    console.error('[ERROR] Error details:', error);
+    if (error instanceof Error) {
+      console.error('[ERROR] Error message:', error.message);
+      console.error('[ERROR] Stack trace:', error.stack);
+    }
+    return `Unable to load data for sheet ${sheetId}: ${error instanceof Error ? error.message : 'Unknown error'}`;
   }
 }
 

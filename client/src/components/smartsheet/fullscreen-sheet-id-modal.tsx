@@ -22,7 +22,8 @@ export function FullscreenSheetIdModal({ onComplete }: FullscreenSheetIdModalPro
   // Show modal on mount if no sheet ID is set
   useEffect(() => {
     if (!currentSheetId) {
-      setIsOpen(true);
+      // Only set open if not already open to avoid re-renders
+      setIsOpen(prev => !prev ? true : prev);
     }
   }, [currentSheetId]);
 

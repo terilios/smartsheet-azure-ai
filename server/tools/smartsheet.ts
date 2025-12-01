@@ -17,6 +17,34 @@ export interface CellUpdate {
   value: any;
 }
 
+/**
+ * Validate and convert a row ID to a number
+ * @param rowId The row ID (string or number)
+ * @returns The row ID as a number
+ * @throws Error if the ID is invalid
+ */
+function validateRowId(rowId: string | number): number {
+  const numId = Number(rowId);
+  if (isNaN(numId) || numId <= 0) {
+    throw new Error(`Invalid row ID: "${rowId}". Row ID must be a positive number.`);
+  }
+  return numId;
+}
+
+/**
+ * Validate and convert a column ID to a number
+ * @param columnId The column ID (string or number)
+ * @returns The column ID as a number
+ * @throws Error if the ID is invalid
+ */
+function validateColumnId(columnId: string | number): number {
+  const numId = Number(columnId);
+  if (isNaN(numId) || numId <= 0) {
+    throw new Error(`Invalid column ID: "${columnId}". Column ID must be a positive number.`);
+  }
+  return numId;
+}
+
 // Smartsheet client configuration
 let accessToken: string | null = null;
 let client: any = null;
@@ -192,18 +220,34 @@ async function getSheetInfo(params: SheetInfoRequest) {
       throw new Error('Invalid sheet data: missing columns or rows');
     }
     
+    // System column types that should not be editable
+    const systemColumnTypes = new Set([
+      'AUTO_NUMBER',
+      'CREATED_DATE',
+      'MODIFIED_DATE',
+      'CREATED_BY',
+      'MODIFIED_BY'
+    ]);
+
     // Format columns according to the schema
     const columns = response.columns.map((column: any) => {
       try {
         console.log(`Processing column: ${column.title || 'unnamed'} (${column.type || 'unknown type'})`);
+        const isSystemColumn = column.systemColumnType ? true : false;
+        const columnType = getColumnType(column);
+
+        // A column is truly editable only if it's not locked AND not a system column
+        const isEditable = !column.locked && !isSystemColumn && !systemColumnTypes.has(columnType);
+
         return {
           id: column.id ? column.id.toString() : `unknown-${Math.random().toString(36).substring(2, 9)}`,
           title: column.title || 'Unnamed Column',
-          type: getColumnType(column),
-          isEditable: !column.locked,
+          type: columnType,
+          isEditable: isEditable,
           options: column.options || [],
           description: column.description || '',
-          systemColumn: column.systemColumnType ? true : false
+          systemColumn: isSystemColumn,
+          systemColumnType: column.systemColumnType || null  // Include the specific system column type
         };
       } catch (columnError) {
         console.error(`Error processing column:`, column, columnError);
@@ -215,7 +259,8 @@ async function getSheetInfo(params: SheetInfoRequest) {
           isEditable: false,
           options: [],
           description: 'Error processing column data',
-          systemColumn: false
+          systemColumn: false,
+          systemColumnType: null
         };
       }
     });
@@ -400,16 +445,24 @@ async function updateCell(sheetId: string, rowId: string, columnName: string, va
   });
 }
 
-async function updateRow(sheetId: string, rowId: number, cells: { columnId: number, value: any }[]) {
+async function updateRow(sheetId: string, rowId: string | number, cells: { columnId: string | number, value: any }[]) {
   return executeWithRetry(async () => {
     const client = await ensureClient();
+
+    // Validate and convert string IDs to numbers for Smartsheet API
+    const validatedRowId = validateRowId(rowId);
+    const validatedCells = cells.map(cell => ({
+      columnId: validateColumnId(cell.columnId),
+      value: cell.value
+    }));
+
     const row = {
-      id: rowId,
-      cells: cells
+      id: validatedRowId,
+      cells: validatedCells
     };
-    
+
     const response = await client.sheets.updateRow({ sheetId, body: row });
-    
+
     return {
       success: true,
       message: "Row updated successfully",
@@ -418,18 +471,52 @@ async function updateRow(sheetId: string, rowId: number, cells: { columnId: numb
   });
 }
 
-async function addRow(sheetId: string, cells: { columnId: number, value: any }[]) {
+async function addRow(sheetId: string, cells: { columnId: string | number, value: any }[]) {
+  console.log(`[SMARTSHEET_API:addRow] ========== ADDING ROW TO SHEET ==========`);
+  console.log(`[SMARTSHEET_API:addRow] Sheet ID: ${sheetId}`);
+  console.log(`[SMARTSHEET_API:addRow] Number of cells: ${cells.length}`);
+  console.log(`[SMARTSHEET_API:addRow] Cells data:`, JSON.stringify(cells, null, 2));
+
   return executeWithRetry(async () => {
+    console.log(`[SMARTSHEET_API:addRow] Ensuring Smartsheet client is initialized...`);
     const client = await ensureClient();
-    const row = { cells };
-    
-    const response = await client.sheets.addRow({ sheetId, body: row });
-    
-    return {
-      success: true,
-      message: "Row added successfully",
-      data: response
+    console.log(`[SMARTSHEET_API:addRow] ✓ Client ready`);
+
+    // Validate and convert string IDs to numbers for Smartsheet API
+    const validatedCells = cells.map(cell => ({
+      columnId: validateColumnId(cell.columnId),
+      value: cell.value
+    }));
+
+    const row = {
+      cells: validatedCells
     };
+    console.log(`[SMARTSHEET_API:addRow] Row object to send (with validated IDs):`, JSON.stringify(row, null, 2));
+
+    try {
+      console.log(`[SMARTSHEET_API:addRow] Making API call to Smartsheet...`);
+      console.log(`[SMARTSHEET_API:addRow] API params: { sheetId: ${sheetId}, body: ${JSON.stringify(row)} }`);
+
+      const response = await client.sheets.addRow({ sheetId, body: row });
+
+      console.log(`[SMARTSHEET_API:addRow] ✓ API call successful!`);
+      console.log(`[SMARTSHEET_API:addRow] Response:`, JSON.stringify(response, null, 2));
+      console.log(`[SMARTSHEET_API:addRow] ========== ROW ADDED SUCCESSFULLY ==========`);
+
+      return {
+        success: true,
+        message: "Row added successfully",
+        data: response
+      };
+    } catch (error) {
+      console.error(`[SMARTSHEET_API:addRow] ❌ API call failed!`);
+      console.error(`[SMARTSHEET_API:addRow] Error:`, error);
+      console.error(`[SMARTSHEET_API:addRow] Error message:`, error instanceof Error ? error.message : String(error));
+      console.error(`[SMARTSHEET_API:addRow] Error stack:`, error instanceof Error ? error.stack : 'No stack');
+
+      // Re-throw to let executeWithRetry handle it
+      throw error;
+    }
   });
 }
 

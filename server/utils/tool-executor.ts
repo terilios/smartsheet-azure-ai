@@ -14,6 +14,7 @@ import {
   getRowById,
   deleteRow,
   addRow,
+  updateRow,
   filterRows,
   bulkUpdate,
   type FilterCriteria
@@ -28,43 +29,92 @@ export class ToolExecutor {
    * Execute a tool call with standardized error handling and retry logic
    */
   async executeToolCall(sheetId: string, name: string, args: any): Promise<ToolResult> {
-    console.log(`Executing tool: ${name} with args:`, args);
-    
+    console.log(`[TOOL_EXECUTOR] ========== EXECUTING TOOL: ${name} ==========`);
+    console.log(`[TOOL_EXECUTOR] Sheet ID: ${sheetId}`);
+    console.log(`[TOOL_EXECUTOR] Arguments:`, JSON.stringify(args, null, 2));
+
     try {
+      let result: ToolResult;
+
       switch (name) {
         case "getColumnData":
-          return await this.executeGetColumnData(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: getColumnData`);
+          result = await this.executeGetColumnData(sheetId, args);
+          break;
         case "updateCell":
-          return await this.executeUpdateCell(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: updateCell`);
+          result = await this.executeUpdateCell(sheetId, args);
+          break;
         case "addColumn":
-          return await this.executeAddColumn(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: addColumn`);
+          result = await this.executeAddColumn(sheetId, args);
+          break;
         case "deleteColumn":
-          return await this.executeDeleteColumn(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: deleteColumn`);
+          result = await this.executeDeleteColumn(sheetId, args);
+          break;
         case "updateColumn":
-          return await this.executeUpdateColumn(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: updateColumn`);
+          result = await this.executeUpdateColumn(sheetId, args);
+          break;
         case "getRowById":
-          return await this.executeGetRowById(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: getRowById`);
+          result = await this.executeGetRowById(sheetId, args);
+          break;
         case "deleteRow":
-          return await this.executeDeleteRow(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: deleteRow`);
+          result = await this.executeDeleteRow(sheetId, args);
+          break;
         case "addRow":
-          return await this.executeAddRow(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: addRow`);
+          result = await this.executeAddRow(sheetId, args);
+          break;
         case "filterRows":
-          return await this.executeFilterRows(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: filterRows`);
+          result = await this.executeFilterRows(sheetId, args);
+          break;
         case "bulkUpdate":
-          return await this.executeBulkUpdate(sheetId, args);
+          console.log(`[TOOL_EXECUTOR] Matched case: bulkUpdate`);
+          result = await this.executeBulkUpdate(sheetId, args);
+          break;
+        case "getSheetInfo":
+          console.log(`[TOOL_EXECUTOR] Matched case: getSheetInfo`);
+          result = await this.executeGetSheetInfo(sheetId, args);
+          break;
+        case "updateRow":
+          console.log(`[TOOL_EXECUTOR] Matched case: updateRow`);
+          result = await this.executeUpdateRow(sheetId, args);
+          break;
         default:
-          return createToolError(
+          console.error(`[TOOL_EXECUTOR] ❌ Unknown tool name: ${name}`);
+          result = createToolError(
             `Unknown tool: ${name}`,
             ToolErrorCode.INVALID_ARGUMENTS
           );
+          break;
       }
+
+      if (result.success) {
+        console.log(`[TOOL_EXECUTOR] ✓ Tool ${name} completed successfully`);
+        console.log(`[TOOL_EXECUTOR] Result data:`, JSON.stringify(result.data, null, 2));
+      } else {
+        console.error(`[TOOL_EXECUTOR] ✗ Tool ${name} failed`);
+        console.error(`[TOOL_EXECUTOR] Error:`, result.error);
+      }
+
+      console.log(`[TOOL_EXECUTOR] ========== TOOL EXECUTION COMPLETE ==========`);
+      return result;
+
     } catch (error) {
-      console.error(`Error executing tool ${name}:`, error);
-      return createToolError(
+      console.error(`[TOOL_EXECUTOR] ❌ EXCEPTION during tool ${name} execution:`, error);
+      console.error(`[TOOL_EXECUTOR] Error stack:`, error instanceof Error ? error.stack : 'No stack trace');
+      const errorResult = createToolError(
         error instanceof Error ? error.message : String(error),
         ToolErrorCode.UNKNOWN_ERROR,
         error
       );
+      console.log(`[TOOL_EXECUTOR] ========== TOOL EXECUTION FAILED ==========`);
+      return errorResult;
     }
   }
   
@@ -205,14 +255,31 @@ export class ToolExecutor {
   /**
    * Execute addRow tool with retry logic
    */
-  private async executeAddRow(sheetId: string, args: { cells: { columnId: number, value: any }[] }): Promise<ToolResult> {
+  private async executeAddRow(sheetId: string, args: { cells: { columnId: string | number, value: any }[] }): Promise<ToolResult> {
+    console.log(`[TOOL_EXECUTOR:addRow] Validating arguments...`);
+    console.log(`[TOOL_EXECUTOR:addRow] Cells array:`, JSON.stringify(args.cells, null, 2));
+
     // Validate arguments
     const validationError = this.validateArgs(args, ['cells']);
-    if (validationError) return validationError;
-    
-    return await executeToolWithRetry(async () => {
+    if (validationError) {
+      console.error(`[TOOL_EXECUTOR:addRow] ❌ Validation failed:`, validationError);
+      return validationError;
+    }
+
+    console.log(`[TOOL_EXECUTOR:addRow] ✓ Validation passed`);
+    console.log(`[TOOL_EXECUTOR:addRow] Calling addRow with ${args.cells.length} cell(s)`);
+
+    const result = await executeToolWithRetry(async () => {
       return await addRow(sheetId, args.cells);
     }, 'addRow');
+
+    if (result.success) {
+      console.log(`[TOOL_EXECUTOR:addRow] ✓ addRow completed successfully`);
+    } else {
+      console.error(`[TOOL_EXECUTOR:addRow] ✗ addRow failed:`, result.error);
+    }
+
+    return result;
   }
   
   /**
@@ -235,10 +302,52 @@ export class ToolExecutor {
     // Validate arguments
     const validationError = this.validateArgs(args, ['criteria', 'updates']);
     if (validationError) return validationError;
-    
+
     return await executeToolWithRetry(async () => {
       return await bulkUpdate(sheetId, args.criteria, args.updates);
     }, 'bulkUpdate');
+  }
+
+  /**
+   * Execute getSheetInfo tool with retry logic
+   */
+  private async executeGetSheetInfo(sheetId: string, args: {}): Promise<ToolResult> {
+    console.log(`[TOOL_EXECUTOR:getSheetInfo] Getting sheet info for sheet: ${sheetId}`);
+
+    return await executeToolWithRetry(async () => {
+      return await getSheetInfo({ sheetId });
+    }, 'getSheetInfo');
+  }
+
+  /**
+   * Execute updateRow tool with retry logic
+   */
+  private async executeUpdateRow(sheetId: string, args: { rowId: string | number, cells: { columnId: string | number, value: any }[] }): Promise<ToolResult> {
+    console.log(`[TOOL_EXECUTOR:updateRow] Validating arguments...`);
+    console.log(`[TOOL_EXECUTOR:updateRow] Row ID: ${args.rowId}`);
+    console.log(`[TOOL_EXECUTOR:updateRow] Cells:`, JSON.stringify(args.cells, null, 2));
+
+    // Validate arguments
+    const validationError = this.validateArgs(args, ['rowId', 'cells']);
+    if (validationError) {
+      console.error(`[TOOL_EXECUTOR:updateRow] ❌ Validation failed:`, validationError);
+      return validationError;
+    }
+
+    console.log(`[TOOL_EXECUTOR:updateRow] ✓ Validation passed`);
+    console.log(`[TOOL_EXECUTOR:updateRow] Calling updateRow...`);
+
+    const result = await executeToolWithRetry(async () => {
+      return await updateRow(sheetId, args.rowId, args.cells);
+    }, 'updateRow');
+
+    if (result.success) {
+      console.log(`[TOOL_EXECUTOR:updateRow] ✓ updateRow completed successfully`);
+    } else {
+      console.error(`[TOOL_EXECUTOR:updateRow] ✗ updateRow failed:`, result.error);
+    }
+
+    return result;
   }
 }
 

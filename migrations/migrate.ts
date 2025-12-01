@@ -1,4 +1,11 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+import path from 'path';
+// Try to load from server/.env if it exists, otherwise default behavior
+const envPath = path.join(process.cwd(), 'server', '.env');
+dotenv.config({ path: envPath });
+// Also try loading from root .env as fallback/override
+dotenv.config();
+
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import pkg from 'pg';

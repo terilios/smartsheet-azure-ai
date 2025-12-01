@@ -3,6 +3,7 @@ import { storage } from "../storage";
 import { authMiddleware, AuthenticatedRequest } from "../middleware/auth";
 import { DEFAULT_USER_ID } from "../../migrations/0001_add_users";
 import { sheetDataService } from "../services/sheet-data.js";
+import { loadSheetData } from "../services/llm.js";
 import { type SessionState } from "../../shared/schema";
 
 const router = Router();
@@ -31,7 +32,7 @@ router.post("/", async (req: AuthenticatedRequest, res) => {
     try {
       // Load sheet data using the sheet data service
       const dataLoaded = await sheetDataService.loadSheetData(sessionId, sheetId);
-      
+
       if (!dataLoaded) {
         // If sheet data couldn't be loaded, update session state to ERROR
         await storage.updateSessionState(sessionId, "ERROR", "Failed to load sheet data");
@@ -40,13 +41,25 @@ router.post("/", async (req: AuthenticatedRequest, res) => {
           error: "Failed to load sheet data for session"
         });
       }
-      
+
+      // Pre-load sheet context for LLM (formatted text with columns, rows, IDs)
+      console.log(`[SESSION:${sessionId}] Pre-loading sheet context for LLM...`);
+      const sheetContext = await loadSheetData(sheetId);
+      console.log(`[SESSION:${sessionId}] ✓ Sheet context loaded: ${sheetContext.length} chars`);
+
+      // Store sheet context in session metadata for immediate availability
+      await storage.updateSessionMetadata(sessionId, {
+        sheetContext,
+        sheetContextTimestamp: new Date().toISOString()
+      });
+      console.log(`[SESSION:${sessionId}] ✓ Sheet context stored in session metadata`);
+
       // Update session state to ACTIVE
       await storage.updateSessionState(sessionId, "ACTIVE");
-      
+
       // Start periodic refresh of sheet data
       sheetDataService.startPeriodicRefresh(sessionId, sheetId);
-      
+
       console.log(`Sheet data service initialized for session ${sessionId}`);
     } catch (sheetError) {
       // Update session state to ERROR

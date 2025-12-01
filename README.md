@@ -215,6 +215,96 @@ For detailed information about these fixes, see:
 - [Sheet Viewer Infinite Loop Fix](docs/sheet-viewer-infinite-loop-fix.md)
 - [Sheet Viewer Hooks Fix](docs/sheet-viewer-hooks-fix.md)
 
+## AI Tool Calling Capabilities
+
+The application uses OpenAI's function calling feature to enable the AI assistant to interact with Smartsheet data in real-time. The AI can both read and modify sheet data based on user requests.
+
+### Available Tools
+
+The AI has access to the following 10 Smartsheet manipulation tools:
+
+1. **getSheetInfo** - Retrieve detailed sheet structure, columns, and data
+2. **updateCell** - Update a single cell value
+3. **updateRow** - Update multiple cells in a single row
+4. **addRow** - Add new rows to the sheet
+5. **addColumn** - Add new columns to the sheet
+6. **deleteRow** - Remove rows from the sheet
+7. **deleteColumn** - Remove columns from the sheet
+8. **getRowById** - Retrieve details of a specific row
+9. **filterRows** - Search for rows matching specific criteria
+10. **bulkUpdate** - Update multiple rows at once based on filter criteria
+
+### Testing Tool Calling
+
+Once your server is running with a valid Smartsheet ID, you can test the tool calling capabilities with these example queries:
+
+**Data Analysis (Read Operations)**:
+- "What is this sheet used for?"
+- "How many rows are in the sheet?"
+- "Show me all columns in this sheet"
+- "Find all rows where Status is 'Complete'"
+- "What is the value in the Primary Column for row 5?"
+
+**Data Modification (Write Operations)**:
+- "Add a new row with ID 100 and Primary Column 'New Task'"
+- "Update the Status column to 'In Progress' for row ID 42"
+- "Delete the row with ID 99"
+- "Add a new column called 'Priority' with type TEXT_NUMBER"
+- "Update all rows where Status is 'Pending' to 'In Progress'"
+
+**Complex Operations**:
+- "Find all rows with ID greater than 40 and update their Status to 'Archived'"
+- "Show me rows where the Due Date is empty"
+- "Update row 5 to set Status to 'Complete' and Progress to 100"
+
+### Verifying Tool Calling
+
+To verify that tool calling is working properly:
+
+1. **Check Server Logs**: When the AI uses a tool, you'll see log entries like:
+   ```
+   [Tool Calling] Enabling 10 Smartsheet tools for AI
+   [Smartsheet] GET https://api.smartsheet.com/2.0/sheets/{sheetId}
+   [Smartsheet] Response: Success (HTTP 200)
+   ```
+
+2. **Monitor API Calls**: The server logs will show when tools are executed:
+   ```
+   [DEBUG] Full Azure OpenAI response: {...}
+   [DEBUG] Tool calls: [{"function": {"name": "updateCell", ...}}]
+   ```
+
+3. **Verify Changes in Smartsheet**: After modification requests, check your actual Smartsheet to confirm changes were applied.
+
+### Configuration for Tool Calling
+
+Tool calling is enabled by default and requires:
+
+1. **Valid Azure OpenAI Configuration**: The model must support function calling (GPT-4 or later)
+2. **Smartsheet Access Token**: Required for executing tool operations
+3. **Sufficient Token Limit**: The system is configured with 4000 tokens to allow detailed responses
+
+### Troubleshooting Tool Calling
+
+If tool calling is not working:
+
+1. **Check Model Compatibility**:
+   - Ensure you're using a model that supports function calling (GPT-4, GPT-4 Turbo, or GPT-4o)
+   - Verify the API version supports tools (2024-08-01-preview or later)
+
+2. **Review Server Logs**:
+   - Look for `[Tool Calling] Enabling X Smartsheet tools` message
+   - Check for tool execution errors or API failures
+
+3. **Verify Permissions**:
+   - Ensure your Smartsheet token has write permissions for modification operations
+   - Check that the sheet is not read-only
+
+4. **Empty Responses**:
+   - If the AI returns empty responses, check the `finish_reason` in logs
+   - `finish_reason: length` indicates token limit issues
+   - `finish_reason: content_filter` indicates content policy violations
+
 ## Smartsheet Integration
 
 The application integrates with the Smartsheet API to access and manipulate sheet data. This integration requires proper configuration and permissions.
