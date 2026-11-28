@@ -1,26 +1,39 @@
 {
-  "include": ["client/src/**/*", "shared/**/*", "server/**/*", "**/*.test.ts", "**/*.test.tsx", "jest.setup.ts"],
-  "exclude": ["node_modules", "build", "dist"],
   "compilerOptions": {
-    "incremental": true,
-    "tsBuildInfoFile": "./node_modules/typescript/tsbuildinfo",
-    "noEmit": true,
-    "target": "ES2020",
+    "target": "ES2022",
     "module": "ESNext",
-    "downlevelIteration": true,
+    "moduleResolution": "bundler",
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "jsx": "react-jsx",
     "strict": true,
-    "lib": ["esnext", "dom", "dom.iterable"],
-    "jsx": "preserve",
+    "noEmit": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true,
-    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "types": [
+      "node",
+      "vitest/globals"
+    ],
     "baseUrl": ".",
-    "forceConsistentCasingInFileNames": true,
-    "types": ["node", "jest", "@testing-library/jest-dom"],
     "paths": {
-      "@/*": ["./client/src/*"],
-      "@shared/*": ["./shared/*"]
+      "@shared/*": [
+        "shared/*"
+      ]
     }
-  }
+  },
+  "include": [
+    "shared/local.ts",
+    "server/local/**/*.ts",
+    "client/src/workspace/**/*",
+    "client/src/App.tsx",
+    "client/src/main.tsx",
+    "tests/**/*",
+    "vite.config.ts",
+    "vitest.config.ts",
+    "playwright.config.ts"
+  ]
 }
