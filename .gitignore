@@ -44,3 +44,7 @@ replit.nix
 # Database
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+playwright-report/
+test-results/
