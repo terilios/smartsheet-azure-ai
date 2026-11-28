@@ -21,6 +21,25 @@ import { smartsheetTools } from "../tools/tool-schemas.js";
 
 const router = Router();
 
+/**
+ * Helper to identify write operations that modify sheet data
+ * These tools require context invalidation to keep data fresh
+ */
+const WRITE_TOOLS = new Set([
+  'updateCell',
+  'updateRow',
+  'addRow',
+  'deleteRow',
+  'addColumn',
+  'deleteColumn',
+  'updateColumn',
+  'bulkUpdate'
+]);
+
+function isWriteTool(toolName: string): boolean {
+  return WRITE_TOOLS.has(toolName);
+}
+
 // GET /api/messages - Get messages for a session
 router.get("/", async (req, res) => {
   const sessionId = req.query.sessionId as string;
@@ -196,10 +215,18 @@ Available Tools:
 • getRowById - Get details of a specific row
 • updateRow - Update multiple cells in one row
 
+🔑 CRITICAL RULE - Always Use IDs, Never Names:
+• ALL tool calls MUST use columnId and rowId (numeric IDs from sheet context)
+• NEVER send column titles/names to tools - only use the numeric column IDs
+• The sheet context provides both titles and IDs - always use the ID value
+• Example: "Priority" column has id: 7234567890123 → use columnId: "7234567890123"
+• Example: Row with data has id: 1234567890123 → use rowId: "1234567890123"
+
 When the user asks you to make changes:
 1. Use the sheet context below to understand the current structure
-2. Use the appropriate tool(s) to make the requested changes
-3. Confirm what you changed and provide details
+2. Identify the correct columnId and rowId from the context (use IDs, not names!)
+3. Use the appropriate tool(s) to make the requested changes
+4. Confirm what you changed and provide details
 
 When answering questions:
 - Reference specific data from the sheet context provided below
@@ -340,6 +367,19 @@ Sheet ID: ${sheetId}`;
 
           if (result.success) {
             console.log(`[TOOL_EXEC] ✓ Tool ${name} succeeded:`, JSON.stringify(result.data, null, 2));
+
+            // Invalidate cached sheet context after write operations
+            if (isWriteTool(name)) {
+              try {
+                await storage.updateSessionMetadata(sessionId, {
+                  sheetContextTimestamp: null  // Force reload on next message
+                });
+                console.log(`[CONTEXT] Invalidated sheet context after write operation: ${name}`);
+              } catch (invalidationError) {
+                console.error(`[CONTEXT] Failed to invalidate context:`, invalidationError);
+                // Continue execution even if invalidation fails
+              }
+            }
           } else {
             console.error(`[TOOL_EXEC] ✗ Tool ${name} failed:`, result.error);
           }

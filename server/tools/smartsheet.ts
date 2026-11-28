@@ -45,6 +45,42 @@ function validateColumnId(columnId: string | number): number {
   return numId;
 }
 
+/**
+ * Defensive resolver: accepts either a column ID or column name (title)
+ * Prefers IDs but gracefully resolves names to IDs as a fallback
+ * This protects against prompt regressions where the model sends names instead of IDs
+ */
+async function resolveColumnId(
+  sheetId: string,
+  columnIdOrName: string | number
+): Promise<number> {
+  // If it's a valid numeric ID, validate and return it
+  const asNumber = Number(columnIdOrName);
+  if (!isNaN(asNumber) && asNumber > 0) {
+    return validateColumnId(columnIdOrName);
+  }
+
+  // If it's a string that couldn't be parsed as a number, treat it as a column name
+  // Look up the column ID from cached sheet info
+  console.warn(`[ID_RESOLUTION] Received column name "${columnIdOrName}" instead of ID. Attempting to resolve...`);
+
+  const sheetInfo = await getSheetInfo({ sheetId });
+  const column = sheetInfo.data.columns.find(
+    (col: any) => col.title === String(columnIdOrName)
+  );
+
+  if (!column) {
+    throw new Error(
+      `Column "${columnIdOrName}" not found in sheet. ` +
+      `Please use columnId (numeric ID) instead of column name. ` +
+      `Available columns: ${sheetInfo.data.columns.map((c: any) => `"${c.title}" (id: ${c.id})`).join(', ')}`
+    );
+  }
+
+  console.log(`[ID_RESOLUTION] Resolved "${columnIdOrName}" → columnId: ${column.id}`);
+  return validateColumnId(column.id);
+}
+
 // Smartsheet client configuration
 let accessToken: string | null = null;
 let client: any = null;
@@ -406,37 +442,29 @@ async function verifySheetAccess(sheetId: string): Promise<boolean> {
   }
 }
 
-async function updateCell(sheetId: string, rowId: string, columnName: string, value: any) {
+async function updateCell(sheetId: string, rowId: string | number, columnId: string | number, value: any) {
   return executeWithRetry(async () => {
     const client = await ensureClient();
-    
-    // First, get the sheet to find the column ID
-    const sheetInfo = await client.sheets.getSheet({
-      id: sheetId,
-      include: 'columns',
-      exclude: 'rows,attachments,discussions,forms,source'
-    });
-    
-    // Find the column by name
-    const column = sheetInfo.columns.find((col: any) => col.title === columnName);
-    if (!column) {
-      throw new Error(`Column "${columnName}" not found in sheet`);
-    }
-    
+
+    // Validate and convert IDs to numbers for Smartsheet API
+    // Use defensive resolver for columnId to handle potential name-based calls
+    const validatedRowId = validateRowId(rowId);
+    const validatedColumnId = await resolveColumnId(sheetId, columnId);
+
     // Create the cell update
     const cell = {
-      columnId: column.id,
+      columnId: validatedColumnId,
       value: value
     };
-    
+
     // Update the row with the new cell value
     const row = {
-      id: rowId,
+      id: validatedRowId,
       cells: [cell]
     };
-    
+
     const response = await client.sheets.updateRow({ sheetId, body: row });
-    
+
     return {
       success: true,
       message: "Cell updated successfully",
