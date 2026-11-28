@@ -364,13 +364,13 @@ export async function loadSheetData(sheetId: string): Promise<string> {
     }) => {
       const editableStr = column.isEditable === false ? ' [READ-ONLY]' : '';
       const systemStr = column.systemColumn ? ' [SYSTEM]' : '';
-      return `- "${column.title}" (type: ${column.type}, id: ${column.id}${editableStr}${systemStr})`;
+      return `- "${column.title}" → columnId: ${column.id} (type: ${column.type}${editableStr}${systemStr})`;
     }).join('\n');
 
     // Include row IDs in sample data (reduced from 5 to 3 rows to save tokens)
     const sampleData = sheetInfo.data.rows.slice(0, 3).map((row: any) => {
       const { id, ...data } = row;
-      return `Row ID ${id}: ${JSON.stringify(data)}`;
+      return `rowId: ${id} → ${JSON.stringify(data)}`;
     }).join('\n');
     
     // Use compact format to reduce tokens (~60% reduction)

@@ -23,23 +23,23 @@ export const smartsheetTools: ChatCompletionTool[] = [
     type: "function",
     function: {
       name: "updateCell",
-      description: "Update a single cell value in the current Smartsheet. Use this for making individual cell changes.",
+      description: "Update a single cell value in the current Smartsheet. Use this for making individual cell changes. IMPORTANT: Use the columnId from getSheetInfo, not the column name/title.",
       parameters: {
         type: "object",
         properties: {
           rowId: {
             type: "string",
-            description: "The ID of the row containing the cell to update"
+            description: "The ID of the row containing the cell to update (get from getSheetInfo)"
           },
-          columnName: {
+          columnId: {
             type: "string",
-            description: "The name of the column (e.g., 'Primary Column', 'Status', 'ID', 'foo_new', 'Ideas')"
+            description: "The ID of the column to update (get from getSheetInfo - use the numeric ID, not the column title)"
           },
           value: {
             description: "The new value for the cell (can be string, number, boolean, etc.)"
           }
         },
-        required: ["rowId", "columnName", "value"]
+        required: ["rowId", "columnId", "value"]
       }
     }
   },

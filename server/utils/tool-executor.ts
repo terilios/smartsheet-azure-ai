@@ -33,6 +33,18 @@ export class ToolExecutor {
     console.log(`[TOOL_EXECUTOR] Sheet ID: ${sheetId}`);
     console.log(`[TOOL_EXECUTOR] Arguments:`, JSON.stringify(args, null, 2));
 
+    // Enhanced logging for destructive operations
+    if (['deleteRow', 'deleteColumn', 'bulkUpdate'].includes(name)) {
+      console.warn(`[DESTRUCTIVE_OP] ⚠️  ${name.toUpperCase()} operation requested`);
+      console.warn(`[DESTRUCTIVE_OP] Sheet: ${sheetId}`);
+      console.warn(`[DESTRUCTIVE_OP] Args:`, JSON.stringify(args, null, 2));
+
+      // Warn about bulk deletions
+      if (name === 'bulkUpdate' && args.criteria) {
+        console.warn(`[DESTRUCTIVE_OP] ⚠️  BULK UPDATE - May affect multiple rows based on criteria`);
+      }
+    }
+
     try {
       let result: ToolResult;
 
@@ -97,6 +109,18 @@ export class ToolExecutor {
       if (result.success) {
         console.log(`[TOOL_EXECUTOR] ✓ Tool ${name} completed successfully`);
         console.log(`[TOOL_EXECUTOR] Result data:`, JSON.stringify(result.data, null, 2));
+
+        // Enhanced confirmation for destructive operations
+        if (['deleteRow', 'deleteColumn', 'bulkUpdate'].includes(name)) {
+          console.warn(`[DESTRUCTIVE_OP] ✓ ${name.toUpperCase()} completed successfully`);
+          if (name === 'deleteRow') {
+            console.warn(`[DESTRUCTIVE_OP] Deleted row ID: ${args.rowId}`);
+          } else if (name === 'deleteColumn') {
+            console.warn(`[DESTRUCTIVE_OP] Deleted column ID: ${args.columnId}`);
+          } else if (name === 'bulkUpdate') {
+            console.warn(`[DESTRUCTIVE_OP] Bulk update completed - check result for affected row count`);
+          }
+        }
       } else {
         console.error(`[TOOL_EXECUTOR] ✗ Tool ${name} failed`);
         console.error(`[TOOL_EXECUTOR] Error:`, result.error);
@@ -164,26 +188,27 @@ export class ToolExecutor {
   /**
    * Execute updateCell tool with retry logic
    */
-  private async executeUpdateCell(sheetId: string, args: { rowId: string, columnName: string, value: any }): Promise<ToolResult> {
+  private async executeUpdateCell(sheetId: string, args: { rowId: string | number, columnId: string | number, value: any }): Promise<ToolResult> {
     // Validate arguments
-    const validationError = this.validateArgs(args, ['rowId', 'columnName', 'value']);
+    const validationError = this.validateArgs(args, ['rowId', 'columnId', 'value']);
     if (validationError) return validationError;
-    
+
     const result = await executeToolWithRetry(async () => {
-      return await updateCell(sheetId, args.rowId, args.columnName, args.value);
+      return await updateCell(sheetId, args.rowId, args.columnId, args.value);
     }, 'updateCell');
-    
+
     if (result.success) {
       // Notify clients of the update via WebSocket
       try {
         const wsService = WebSocketService.getInstance();
-        wsService.broadcastCellUpdate(sheetId, args.rowId, args.columnName, args.value);
+        // Note: WebSocket expects columnId for consistency
+        wsService.broadcastCellUpdate(sheetId, args.rowId, args.columnId, args.value);
       } catch (wsError) {
         console.error("Error broadcasting cell update:", wsError);
         // Continue even if WebSocket notification fails
       }
     }
-    
+
     return result;
   }
   
